@@ -1,4 +1,4 @@
-// Data layer. Same API for demo mode (localStorage) and live mode (Firebase Firestore).
+// Data layer. Same API for demo mode (localStorage) and live mode (Firebase Realtime Database).
 const Store = (() => {
   const cfg = window.TM_CONFIG, live = !!(cfg.firebase && cfg.firebase.enabled);
   const id8 = () => Math.random().toString(36).slice(2, 10);
@@ -9,11 +9,14 @@ const Store = (() => {
   const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src)); document.head.appendChild(s); });
   const FB = live ? (async () => {
     const v = '10.12.2';
-    for (const m of ['app', 'auth', 'firestore']) await loadScript(`https://www.gstatic.com/firebasejs/${v}/firebase-${m}-compat.js`);
+    for (const m of ['app', 'auth', 'database']) await loadScript(`https://www.gstatic.com/firebasejs/${v}/firebase-${m}-compat.js`);
     firebase.initializeApp(cfg.firebase.config);
-    return { auth: firebase.auth(), db: firebase.firestore() };
+    return { auth: firebase.auth(), db: firebase.database() };
   })() : null;
-  const col = async n => (await FB).db.collection(n);
+  // Realtime Database helpers: data lives at /<collection>/<id>
+  const fbAll = async (n, uid) => { const { db } = await FB; const r = db.ref(n); const snap = await (uid ? r.orderByChild('uid').equalTo(uid) : r).once('value'); return Object.values(snap.val() || {}); };
+  const fbSet = async (n, o) => { const { db } = await FB; await db.ref(n + '/' + (o.id || o.uid)).set(JSON.parse(JSON.stringify(o))); };
+  const fbDel = async (n, id) => { const { db } = await FB; await db.ref(n + '/' + id).remove(); };
 
   // ---------- Demo seed ----------
   function seed() {
@@ -49,24 +52,24 @@ const Store = (() => {
 
   const api = {
     live, FB,
-    async users() { return live ? (await (await col('users')).get()).docs.map(d => d.data()) : ls.get('tm_users'); },
+    async users() { return live ? fbAll('users') : ls.get('tm_users'); },
     async user(uid) { return (await api.users()).find(u => u.uid === uid) || null; },
-    async upsertUser(u) { if (live) { await (await col('users')).doc(u.uid).set(u, { merge: true }); } else { const a = ls.get('tm_users'), i = a.findIndex(x => x.uid === u.uid); i < 0 ? a.push(u) : a[i] = { ...a[i], ...u }; ls.set('tm_users', a); } return u; },
+    async upsertUser(u) { if (live) { const old = (await api.users()).find(x => x.uid === u.uid); await fbSet('users', { ...old, ...u }); } else { const a = ls.get('tm_users'), i = a.findIndex(x => x.uid === u.uid); i < 0 ? a.push(u) : a[i] = { ...a[i], ...u }; ls.set('tm_users', a); } return u; },
     async tasks({ uid, from, to } = {}) {
       let a;
-      if (live) { const c = await col('tasks'); a = (await (uid ? c.where('uid', '==', uid) : c).get()).docs.map(d => d.data()); }
+      if (live) a = await fbAll('tasks', uid);
       else { a = ls.get('tm_tasks'); if (uid) a = a.filter(t => t.uid === uid); }
       return a.filter(t => inR(t.date, from, to)).sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start));
     },
-    async saveTask(t) { t.id = t.id || id8(); if (live) await (await col('tasks')).doc(t.id).set(t); else { const a = ls.get('tm_tasks'), i = a.findIndex(x => x.id === t.id); i < 0 ? a.push(t) : a[i] = t; ls.set('tm_tasks', a); } return t; },
-    async delTask(id) { if (live) await (await col('tasks')).doc(id).delete(); else ls.set('tm_tasks', ls.get('tm_tasks').filter(t => t.id !== id)); },
+    async saveTask(t) { t.id = t.id || id8(); if (live) await fbSet('tasks', t); else { const a = ls.get('tm_tasks'), i = a.findIndex(x => x.id === t.id); i < 0 ? a.push(t) : a[i] = t; ls.set('tm_tasks', a); } return t; },
+    async delTask(id) { if (live) await fbDel('tasks', id); else ls.set('tm_tasks', ls.get('tm_tasks').filter(t => t.id !== id)); },
     async attendance({ uid, from, to } = {}) {
       let a;
-      if (live) { const c = await col('attendance'); a = (await (uid ? c.where('uid', '==', uid) : c).get()).docs.map(d => d.data()); }
+      if (live) a = await fbAll('attendance', uid);
       else { a = ls.get('tm_att'); if (uid) a = a.filter(r => r.uid === uid); }
       return a.filter(r => inR(r.date, from, to));
     },
-    async saveAtt(r) { if (live) await (await col('attendance')).doc(r.id).set(r); else { const a = ls.get('tm_att'), i = a.findIndex(x => x.id === r.id); i < 0 ? a.push(r) : a[i] = r; ls.set('tm_att', a); } return r; },
+    async saveAtt(r) { if (live) await fbSet('attendance', r); else { const a = ls.get('tm_att'), i = a.findIndex(x => x.id === r.id); i < 0 ? a.push(r) : a[i] = r; ls.set('tm_att', a); } return r; },
     async todayAtt(uid) { const d = U.today(); return (await api.attendance({ uid, from: d, to: d }))[0] || null; },
     async checkIn(uid) { const d = U.today(); return api.saveAtt({ id: uid + '_' + d, uid, date: d, in: U.nowHM(), out: null }); },
     async checkOut(uid) { const r = await api.todayAtt(uid); if (!r) return null; r.out = U.nowHM(); return api.saveAtt(r); },

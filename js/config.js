@@ -10,7 +10,7 @@ window.TM_CONFIG = {
   firebase: {
     enabled: false,
     config: {
-      apiKey: '', authDomain: '', projectId: '', appId: ''
+      apiKey: '', authDomain: '', databaseURL: '', projectId: '', appId: ''
     }
   }
 };

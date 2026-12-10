@@ -10,15 +10,12 @@ and stores data **in the visitor's browser only**.
 ## Go live for all employees (Google login + shared data)
 1. Create a free project at https://console.firebase.google.com
 2. Build → Authentication → enable **Google**. Add your Pages domain under Authorized domains.
-3. Build → Firestore Database → create (production mode), then paste rules:
+3. Build → **Realtime Database** → Create → locked mode, then Rules tab, paste:
    ```
-   rules_version = '2';
-   service cloud.firestore { match /databases/{db}/documents {
-     function me(){ return get(/databases/$(db)/documents/users/$(request.auth.uid)).data; }
-     match /users/{id} { allow read: if request.auth != null; allow create: if request.auth.uid == id && request.resource.data.role == 'employee'; allow update: if request.auth.uid == id && request.resource.data.role == resource.data.role || me().role == 'manager'; }
-     match /tasks/{id} { allow read, write: if request.auth != null && (me().role == 'manager' || (resource == null ? request.resource.data.uid == request.auth.uid : resource.data.uid == request.auth.uid)); }
-     match /attendance/{id} { allow read, write: if request.auth != null && (me().role == 'manager' || (resource == null ? request.resource.data.uid == request.auth.uid : resource.data.uid == request.auth.uid)); }
-   } }
+   {"rules":{".read":false,".write":false,
+     "users":{".read":"auth!=null",".indexOn":["uid"],"$id":{".write":"auth!=null && (auth.uid==$id || root.child('users/'+auth.uid+'/role').val()=='manager')"}},
+     "tasks":{".read":"auth!=null",".indexOn":["uid"],"$id":{".write":"auth!=null && (root.child('users/'+auth.uid+'/role').val()=='manager' || newData.child('uid').val()==auth.uid)"}},
+     "attendance":{".read":"auth!=null",".indexOn":["uid"],"$id":{".write":"auth!=null && (root.child('users/'+auth.uid+'/role').val()=='manager' || newData.child('uid').val()==auth.uid)"}}}}
    ```
 4. Project settings → add a Web app → copy its config into `js/config.js`, set `enabled: true`.
 5. Put manager emails in `managerEmails` (they get team Analytics). Others become employees.
